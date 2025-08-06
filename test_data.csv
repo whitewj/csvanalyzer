@@ -1,0 +1,6 @@
+name,age,salary,city,is_active
+John Doe,25,50000.50,New York,true
+Jane Smith,30,75000,Los Angeles,true
+Bob Johnson,35,60000.75,Chicago,false
+Alice Brown,28,,Miami,true
+Charlie Wilson,45,90000,Seattle,
