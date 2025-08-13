@@ -20,12 +20,28 @@ use std::{
 };
 
 mod sql_generator;
+mod erd_renderer;
+mod normalization_analyzer;
+mod normalization_ui;
 use sql_generator::{SqlDialect, generate_create_table};
+use erd_renderer::render_erd;
+use normalization_analyzer::{analyze_normalization, NormalizationRecommendation};
+use normalization_ui::render_normalization;
 
 #[derive(Debug, Clone, Copy)]
 enum ViewMode {
     Profile,
     Sql,
+    Erd,
+    Normalization,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum NormalizationSubMode {
+    Overview,
+    TableList,
+    TableSql,
+    TableErd,
 }
 
 #[derive(Parser)]
@@ -53,6 +69,12 @@ struct App {
     view_mode: ViewMode,
     sql_dialect: SqlDialect,
     table_name: String,
+    sql_scroll_offset: usize,
+    erd_scroll_offset: usize,
+    normalization_recommendation: Option<NormalizationRecommendation>,
+    normalization_sub_mode: NormalizationSubMode,
+    current_normalized_table: usize,
+    normalization_scroll_offset: usize,
 }
 
 impl App {
@@ -64,6 +86,9 @@ impl App {
             .unwrap_or("csv_table")
             .to_string();
         
+        // Analyze normalization opportunities
+        let normalization_recommendation = Some(analyze_normalization(&columns, &table_name));
+        
         Ok(Self {
             columns,
             current_column: 0,
@@ -71,6 +96,12 @@ impl App {
             view_mode: ViewMode::Profile,
             sql_dialect: SqlDialect::SQLite,
             table_name,
+            sql_scroll_offset: 0,
+            erd_scroll_offset: 0,
+            normalization_recommendation,
+            normalization_sub_mode: NormalizationSubMode::Overview,
+            current_normalized_table: 0,
+            normalization_scroll_offset: 0,
         })
     }
 
@@ -93,12 +124,101 @@ impl App {
     fn toggle_view_mode(&mut self) {
         self.view_mode = match self.view_mode {
             ViewMode::Profile => ViewMode::Sql,
-            ViewMode::Sql => ViewMode::Profile,
+            ViewMode::Sql => ViewMode::Erd,
+            ViewMode::Erd => ViewMode::Normalization,
+            ViewMode::Normalization => ViewMode::Profile,
         };
+        match self.view_mode {
+            ViewMode::Sql => self.reset_sql_scroll(),
+            ViewMode::Erd => self.reset_erd_scroll(),
+            ViewMode::Normalization => {
+                self.normalization_sub_mode = NormalizationSubMode::Overview;
+                self.reset_normalization_scroll();
+            }
+            _ => {}
+        }
     }
 
     fn cycle_sql_dialect(&mut self) {
         self.sql_dialect = self.sql_dialect.next();
+        self.sql_scroll_offset = 0; // Reset scroll when changing dialect
+    }
+
+    fn scroll_sql_up(&mut self) {
+        if self.sql_scroll_offset > 0 {
+            self.sql_scroll_offset -= 1;
+        }
+    }
+
+    fn scroll_sql_down(&mut self, max_lines: usize) {
+        let sql = generate_create_table(&self.table_name, &self.columns, self.sql_dialect);
+        let total_lines = sql.lines().count();
+        if self.sql_scroll_offset + max_lines < total_lines {
+            self.sql_scroll_offset += 1;
+        }
+    }
+
+    fn reset_sql_scroll(&mut self) {
+        self.sql_scroll_offset = 0;
+    }
+
+    fn scroll_erd_up(&mut self) {
+        if self.erd_scroll_offset > 0 {
+            self.erd_scroll_offset -= 1;
+        }
+    }
+
+    fn scroll_erd_down(&mut self, max_lines: usize) {
+        // Calculate total ERD lines needed (header + columns + padding)
+        let total_lines = self.columns.len() + 4; // Table header + border lines
+        if self.erd_scroll_offset + max_lines < total_lines {
+            self.erd_scroll_offset += 1;
+        }
+    }
+
+    fn reset_erd_scroll(&mut self) {
+        self.erd_scroll_offset = 0;
+    }
+
+    fn scroll_normalization_up(&mut self) {
+        if self.normalization_scroll_offset > 0 {
+            self.normalization_scroll_offset -= 1;
+        }
+    }
+
+    fn scroll_normalization_down(&mut self, _max_lines: usize) {
+        // This will need to be adjusted based on content
+        self.normalization_scroll_offset += 1;
+    }
+
+    fn reset_normalization_scroll(&mut self) {
+        self.normalization_scroll_offset = 0;
+    }
+
+    fn next_normalized_table(&mut self) {
+        if let Some(recommendation) = &self.normalization_recommendation {
+            if self.current_normalized_table < recommendation.tables.len().saturating_sub(1) {
+                self.current_normalized_table += 1;
+                self.reset_normalization_scroll();
+            }
+        }
+    }
+
+    fn previous_normalized_table(&mut self) {
+        if self.current_normalized_table > 0 {
+            self.current_normalized_table -= 1;
+            self.reset_normalization_scroll();
+        }
+    }
+
+    fn toggle_normalization_sub_mode(&mut self) {
+        self.normalization_sub_mode = match self.normalization_sub_mode {
+            NormalizationSubMode::Overview => NormalizationSubMode::TableList,
+            NormalizationSubMode::TableList => NormalizationSubMode::TableSql,
+            NormalizationSubMode::TableSql => NormalizationSubMode::TableErd,
+            NormalizationSubMode::TableErd => NormalizationSubMode::Overview,
+        };
+        self.reset_normalization_scroll();
     }
 }
 
@@ -134,6 +254,7 @@ fn run_app<B: ratatui::backend::Backend>(
     app: &mut App,
 ) -> Result<()> {
     loop {
+        let terminal_size = terminal.size()?;
         terminal.draw(|f| ui(f, app))?;
 
         if let Event::Key(key) = event::read()? {
@@ -141,18 +262,91 @@ fn run_app<B: ratatui::backend::Backend>(
                 KeyCode::Char('q') => app.quit(),
                 KeyCode::Char('s') => app.toggle_view_mode(),
                 KeyCode::Char('d') => {
-                    if matches!(app.view_mode, ViewMode::Sql) {
+                    if matches!(app.view_mode, ViewMode::Sql | ViewMode::Erd | ViewMode::Normalization) {
                         app.cycle_sql_dialect();
                     }
                 },
+                KeyCode::Tab => {
+                    if matches!(app.view_mode, ViewMode::Normalization) {
+                        app.toggle_normalization_sub_mode();
+                    }
+                },
+                KeyCode::Up | KeyCode::Char('k') => {
+                    match app.view_mode {
+                        ViewMode::Sql => app.scroll_sql_up(),
+                        ViewMode::Erd => app.scroll_erd_up(),
+                        ViewMode::Normalization => app.scroll_normalization_up(),
+                        _ => {}
+                    }
+                },
+                KeyCode::Down | KeyCode::Char('j') => {
+                    match app.view_mode {
+                        ViewMode::Sql => {
+                            let content_height = terminal_size.height.saturating_sub(8) as usize;
+                            app.scroll_sql_down(content_height);
+                        },
+                        ViewMode::Erd => {
+                            let content_height = terminal_size.height.saturating_sub(8) as usize;
+                            app.scroll_erd_down(content_height);
+                        },
+                        ViewMode::Normalization => {
+                            let content_height = terminal_size.height.saturating_sub(8) as usize;
+                            app.scroll_normalization_down(content_height);
+                        },
+                        _ => {}
+                    }
+                },
+                KeyCode::PageUp => {
+                    match app.view_mode {
+                        ViewMode::Sql => {
+                            for _ in 0..10 {
+                                app.scroll_sql_up();
+                            }
+                        },
+                        ViewMode::Erd => {
+                            for _ in 0..10 {
+                                app.scroll_erd_up();
+                            }
+                        },
+                        _ => {}
+                    }
+                },
+                KeyCode::PageDown => {
+                    match app.view_mode {
+                        ViewMode::Sql => {
+                            let content_height = terminal_size.height.saturating_sub(8) as usize;
+                            for _ in 0..10 {
+                                app.scroll_sql_down(content_height);
+                            }
+                        },
+                        ViewMode::Erd => {
+                            let content_height = terminal_size.height.saturating_sub(8) as usize;
+                            for _ in 0..10 {
+                                app.scroll_erd_down(content_height);
+                            }
+                        },
+                        _ => {}
+                    }
+                },
+                KeyCode::Home => {
+                    match app.view_mode {
+                        ViewMode::Sql => app.reset_sql_scroll(),
+                        ViewMode::Erd => app.reset_erd_scroll(),
+                        _ => {}
+                    }
+                },
                 KeyCode::Right | KeyCode::Char('l') => {
-                    if matches!(app.view_mode, ViewMode::Profile) {
-                        app.next_column();
+                    match app.view_mode {
+                        ViewMode::Profile => app.next_column(),
+                        ViewMode::Normalization => app.next_normalized_table(),
+                        _ => {}
                     }
                 },
                 KeyCode::Left | KeyCode::Char('h') => {
-                    if matches!(app.view_mode, ViewMode::Profile) {
-                        app.previous_column();
+                    match app.view_mode {
+                        ViewMode::Profile => app.previous_column(),
+                        ViewMode::Normalization => app.previous_normalized_table(),
+                        _ => {}
                     }
                 },
                 _ => {}
@@ -178,14 +372,36 @@ fn ui(f: &mut Frame, app: &App) {
 
     let mode_text = match app.view_mode {
         ViewMode::Profile => format!(
-            "Profile Mode - Column {} of {} - Use ←/→ or h/l to navigate, s for SQL mode, q to quit",
+            "Profile Mode - Column {} of {} - Use ←/→ or h/l to navigate, s for next mode, q to quit",
             app.current_column + 1,
             app.columns.len()
         ),
         ViewMode::Sql => format!(
-            "SQL Mode ({}) - Use d to change dialect, s to return to profile, q to quit",
+            "SQL Mode ({}) - Use d to change dialect, s for next mode, q to quit",
             app.sql_dialect.name()
         ),
+        ViewMode::Erd => format!(
+            "ERD Mode ({}) - Use d to change dialect, s for next mode, q to quit",
+            app.sql_dialect.name()
+        ),
+        ViewMode::Normalization => {
+            let sub_mode_text = match app.normalization_sub_mode {
+                NormalizationSubMode::Overview => "Overview",
+                NormalizationSubMode::TableList => "Table List",
+                NormalizationSubMode::TableSql => "Table SQL",
+                NormalizationSubMode::TableErd => "Table ERD",
+            };
+            if let Some(rec) = &app.normalization_recommendation {
+                format!(
+                    "Normalization Mode ({}) - Table {}/{} - Use Tab for sub-mode, ←/→ for tables, s for next mode",
+                    sub_mode_text,
+                    app.current_normalized_table + 1,
+                    rec.tables.len()
+                )
+            } else {
+                format!("Normalization Mode ({}) - No recommendations", sub_mode_text)
+            }
+        },
     };
     
     let title = Paragraph::new(mode_text)
@@ -245,18 +461,61 @@ fn ui(f: &mut Frame, app: &App) {
         }
         ViewMode::Sql => {
             let sql = generate_create_table(&app.table_name, &app.columns, app.sql_dialect);
-            let sql_lines: Vec<Line> = sql.lines().map(|line| Line::from(line)).collect();
+            let all_lines: Vec<&str> = sql.lines().collect();
             
-            let sql_widget = Paragraph::new(sql_lines)
-                .block(Block::default().borders(Borders::ALL).title(format!("CREATE TABLE - {}", app.sql_dialect.name())))
+            // Calculate available height for content (subtracting borders)
+            let content_height = chunks[1].height.saturating_sub(2) as usize;
+            
+            // Get the visible slice of lines based on scroll offset
+            let visible_lines: Vec<Line> = all_lines
+                .iter()
+                .skip(app.sql_scroll_offset)
+                .take(content_height)
+                .map(|line| Line::from(*line))
+                .collect();
+            
+            // Show scroll indicator in title
+            let scroll_indicator = if all_lines.len() > content_height {
+                format!(" (Scroll: {}/{})", 
+                    app.sql_scroll_offset + 1, 
+                    all_lines.len().saturating_sub(content_height) + 1)
+            } else {
+                String::new()
+            };
+            
+            let sql_widget = Paragraph::new(visible_lines)
+                .block(Block::default().borders(Borders::ALL)
+                    .title(format!("CREATE TABLE - {}{}", app.sql_dialect.name(), scroll_indicator)))
                 .wrap(Wrap { trim: false });
             f.render_widget(sql_widget, chunks[1]);
+        }
+        ViewMode::Erd => {
+            render_erd(f, chunks[1], &app.table_name, &app.columns, app.sql_dialect, app.erd_scroll_offset);
+        }
+        ViewMode::Normalization => {
+            if let Some(recommendation) = &app.normalization_recommendation {
+                render_normalization(
+                    f,
+                    chunks[1],
+                    recommendation,
+                    app.normalization_sub_mode,
+                    app.current_normalized_table,
+                    app.sql_dialect,
+                    app.normalization_scroll_offset,
+                );
+            } else {
+                let no_rec = Paragraph::new("No normalization recommendations available")
+                    .block(Block::default().borders(Borders::ALL).title("Normalization"));
+                f.render_widget(no_rec, chunks[1]);
+            }
         }
     }
 
     let help_text = match app.view_mode {
-        ViewMode::Profile => "Press 'q' to quit, '←/→' or 'h/l' to navigate columns, 's' for SQL mode",
-        ViewMode::Sql => "Press 'q' to quit, 's' to return to profile mode, 'd' to cycle SQL dialect",
+        ViewMode::Profile => "Press 'q' to quit, '←/→' or 'h/l' to navigate columns, 's' for next mode",
+        ViewMode::Sql => "Press 'q' to quit, 's' for next mode, 'd' to cycle dialect, ↑/↓ or j/k to scroll, PgUp/PgDn, Home",
+        ViewMode::Erd => "Press 'q' to quit, 's' for next mode, 'd' to cycle dialect, ↑/↓ or j/k to scroll",
+        ViewMode::Normalization => "Press 'q' to quit, 's' for next mode, Tab for sub-mode, ←/→ for tables, ↑/↓ to scroll",
     };
     
     let help = Paragraph::new(help_text)

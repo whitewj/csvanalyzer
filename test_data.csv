@@ -1,6 +1,9 @@
-name,age,salary,city,is_active
-John Doe,25,50000.50,New York,true
-Jane Smith,30,75000,Los Angeles,true
-Bob Johnson,35,60000.75,Chicago,false
-Alice Brown,28,,Miami,true
-Charlie Wilson,45,90000,Seattle,
+user_id,name,email,age,salary,department,department_head,city,state,country,is_active,created_date,last_login,modified_date
+1,John Doe,john@example.com,25,50000.50,Engineering,Alice Wang,New York,NY,USA,true,2023-01-15,2023-12-01,2023-12-01
+2,Jane Smith,jane@example.com,30,75000,Marketing,Bob Chen,Los Angeles,CA,USA,true,2023-02-20,2023-11-28,2023-11-30
+3,Bob Johnson,bob@example.com,35,60000.75,Sales,Carol Davis,Chicago,IL,USA,false,2023-03-10,2023-10-15,2023-10-20
+4,Alice Brown,alice@example.com,28,,Engineering,Alice Wang,Miami,FL,USA,true,2023-04-05,,2023-04-10
+5,Charlie Wilson,charlie@example.com,45,90000,Management,David Lee,Seattle,WA,USA,,2023-05-12,2023-12-02,2023-12-02
+6,Diana Prince,diana@example.com,32,85000.25,Engineering,Alice Wang,Boston,MA,USA,true,2023-06-01,2023-11-30,2023-12-01
+7,Edward Norton,edward@example.com,40,70000,Sales,Carol Davis,New York,NY,USA,true,2023-07-15,2023-11-25,2023-11-26
+8,Fiona Green,fiona@example.com,27,65000,Marketing,Bob Chen,Los Angeles,CA,USA,true,2023-08-01,2023-12-01,2023-12-01
