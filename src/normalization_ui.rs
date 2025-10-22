@@ -1,7 +1,7 @@
-use crate::normalization_analyzer::{NormalizationRecommendation, NormalizedTable};
-use crate::sql_generator::{SqlDialect, generate_create_table};
-use crate::erd_renderer::render_erd;
-use crate::NormalizationSubMode;
+use csv_profiler::normalization_analyzer::{NormalizationRecommendation, NormalizedTable};
+use csv_profiler::sql_generator::{SqlDialect, generate_create_table};
+use csv_profiler::erd_renderer::render_erd;
+use super::NormalizationSubMode;
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},

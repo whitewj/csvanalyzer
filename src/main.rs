@@ -19,13 +19,12 @@ use std::{
     path::PathBuf,
 };
 
-mod sql_generator;
-mod erd_renderer;
-mod normalization_analyzer;
-mod normalization_ui;
+use csv_profiler::{ColumnProfile, sql_generator, normalization_analyzer, erd_renderer};
 use sql_generator::{SqlDialect, generate_create_table};
 use erd_renderer::render_erd;
 use normalization_analyzer::{analyze_normalization, NormalizationRecommendation};
+
+mod normalization_ui;
 use normalization_ui::render_normalization;
 
 #[derive(Debug, Clone, Copy)]
@@ -50,16 +49,6 @@ enum NormalizationSubMode {
 struct Args {
     #[arg(help = "Path to the CSV file")]
     file: PathBuf,
-}
-
-#[derive(Debug, Clone)]
-struct ColumnProfile {
-    name: String,
-    data_type: String,
-    null_count: usize,
-    unique_count: usize,
-    sample_values: Vec<String>,
-    stats: String,
 }
 
 struct App {

@@ -171,7 +171,7 @@ fn get_sql_type_display(data_type: &str, sample_values: &[String], dialect: SqlD
         "Text" => {
             let max_length = sample_values.iter().map(|v| v.len()).max().unwrap_or(255);
             let suggested_length = std::cmp::min(max_length * 2, 255);
-            
+
             match dialect {
                 SqlDialect::SQLite => "TEXT".to_string(),
                 SqlDialect::PostgreSQL => format!("VARCHAR({})", suggested_length),
@@ -188,5 +188,162 @@ fn get_sql_type_display(data_type: &str, sample_values: &[String], dialect: SqlD
             }
         }
         _ => "TEXT".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn create_test_column(name: &str, data_type: &str, null_count: usize, sample_values: Vec<String>) -> ColumnProfile {
+        ColumnProfile {
+            name: name.to_string(),
+            data_type: data_type.to_string(),
+            null_count,
+            unique_count: sample_values.len(),
+            sample_values,
+            stats: String::new(),
+        }
+    }
+
+    #[test]
+    fn test_get_sql_type_display_numeric_integer() {
+        let samples = vec!["1".to_string(), "2".to_string(), "100".to_string()];
+
+        assert_eq!(get_sql_type_display("Numeric", &samples, SqlDialect::SQLite), "INTEGER");
+        assert_eq!(get_sql_type_display("Numeric", &samples, SqlDialect::PostgreSQL), "INTEGER");
+        assert_eq!(get_sql_type_display("Numeric", &samples, SqlDialect::MySQL), "INT");
+        assert_eq!(get_sql_type_display("Numeric", &samples, SqlDialect::SqlServer), "INT");
+    }
+
+    #[test]
+    fn test_get_sql_type_display_numeric_decimal() {
+        let samples = vec!["1.5".to_string(), "2.7".to_string()];
+
+        assert_eq!(get_sql_type_display("Numeric", &samples, SqlDialect::SQLite), "REAL");
+        assert_eq!(get_sql_type_display("Numeric", &samples, SqlDialect::PostgreSQL), "NUMERIC");
+        assert_eq!(get_sql_type_display("Numeric", &samples, SqlDialect::MySQL), "DECIMAL(10,2)");
+        assert_eq!(get_sql_type_display("Numeric", &samples, SqlDialect::SqlServer), "DECIMAL(10,2)");
+    }
+
+    #[test]
+    fn test_get_sql_type_display_text() {
+        let samples = vec!["hello".to_string(), "world".to_string()];
+
+        assert_eq!(get_sql_type_display("Text", &samples, SqlDialect::SQLite), "TEXT");
+        assert_eq!(get_sql_type_display("Text", &samples, SqlDialect::PostgreSQL), "VARCHAR(10)");
+        assert_eq!(get_sql_type_display("Text", &samples, SqlDialect::MySQL), "VARCHAR(10)");
+        assert_eq!(get_sql_type_display("Text", &samples, SqlDialect::SqlServer), "NVARCHAR(10)");
+    }
+
+    #[test]
+    fn test_get_sql_type_display_long_text() {
+        let samples = vec![];
+
+        assert_eq!(get_sql_type_display("Long Text", &samples, SqlDialect::SQLite), "TEXT");
+        assert_eq!(get_sql_type_display("Long Text", &samples, SqlDialect::PostgreSQL), "TEXT");
+        assert_eq!(get_sql_type_display("Long Text", &samples, SqlDialect::MySQL), "TEXT");
+        assert_eq!(get_sql_type_display("Long Text", &samples, SqlDialect::SqlServer), "NVARCHAR(MAX)");
+    }
+
+    #[test]
+    fn test_get_sql_type_display_unknown_type() {
+        let samples = vec![];
+        assert_eq!(get_sql_type_display("Unknown", &samples, SqlDialect::SQLite), "TEXT");
+    }
+
+    #[test]
+    fn test_generate_table_diagram_structure() {
+        let columns = vec![
+            create_test_column("id", "Numeric", 0, vec!["1".to_string()]),
+            create_test_column("name", "Text", 0, vec!["Alice".to_string()]),
+            create_test_column("email", "Text", 1, vec!["test@example.com".to_string()]),
+        ];
+
+        let lines = generate_table_diagram("users", &columns, SqlDialect::SQLite);
+
+        // Check that we have the expected structure
+        assert!(!lines.is_empty(), "Should generate ERD lines");
+
+        // Convert lines to plain text for easier testing
+        let text: Vec<String> = lines.iter().map(|line| {
+            line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()
+        }).collect();
+
+        // Check for table name
+        assert!(text.iter().any(|line| line.contains("users")), "Should contain table name");
+
+        // Check for column headers
+        assert!(text.iter().any(|line| line.contains("Column")), "Should contain Column header");
+        assert!(text.iter().any(|line| line.contains("Type")), "Should contain Type header");
+
+        // Check for columns
+        assert!(text.iter().any(|line| line.contains("id")), "Should contain id column");
+        assert!(text.iter().any(|line| line.contains("name")), "Should contain name column");
+        assert!(text.iter().any(|line| line.contains("email")), "Should contain email column");
+
+        // Check for legend
+        assert!(text.iter().any(|line| line.contains("Legend")), "Should contain legend");
+        assert!(text.iter().any(|line| line.contains("NOT NULL")), "Should explain NOT NULL indicator");
+    }
+
+    #[test]
+    fn test_generate_table_diagram_nullable_indicator() {
+        let columns = vec![
+            create_test_column("id", "Numeric", 0, vec!["1".to_string()]), // NOT NULL
+            create_test_column("optional", "Text", 1, vec!["maybe".to_string()]), // NULLABLE
+        ];
+
+        let lines = generate_table_diagram("test", &columns, SqlDialect::SQLite);
+
+        let text: Vec<String> = lines.iter().map(|line| {
+            line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()
+        }).collect();
+
+        // id should have * indicator (NOT NULL)
+        assert!(text.iter().any(|line| line.contains("id*")), "NOT NULL columns should have * indicator");
+
+        // optional should not have * indicator
+        let optional_line = text.iter().find(|line| line.contains("optional"));
+        assert!(optional_line.is_some(), "Should find optional column");
+        assert!(!optional_line.unwrap().contains("optional*"), "Nullable columns should not have * indicator");
+    }
+
+    #[test]
+    fn test_generate_table_diagram_border_characters() {
+        let columns = vec![create_test_column("id", "Numeric", 0, vec!["1".to_string()])];
+        let lines = generate_table_diagram("test", &columns, SqlDialect::SQLite);
+
+        let text: Vec<String> = lines.iter().map(|line| {
+            line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()
+        }).collect();
+
+        // Check for box drawing characters
+        assert!(text.iter().any(|line| line.starts_with("┌")), "Should have top-left corner");
+        assert!(text.iter().any(|line| line.starts_with("└")), "Should have bottom-left corner");
+        assert!(text.iter().any(|line| line.starts_with("├")), "Should have left separator");
+        assert!(text.iter().any(|line| line.contains("│")), "Should have vertical borders");
+    }
+
+    #[test]
+    fn test_generate_table_diagram_different_dialects() {
+        let columns = vec![
+            create_test_column("price", "Numeric", 0, vec!["19.99".to_string()]),
+        ];
+
+        // Test different dialects produce different type displays
+        let sqlite_lines = generate_table_diagram("products", &columns, SqlDialect::SQLite);
+        let postgres_lines = generate_table_diagram("products", &columns, SqlDialect::PostgreSQL);
+
+        let sqlite_text: Vec<String> = sqlite_lines.iter().map(|line| {
+            line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()
+        }).collect();
+
+        let postgres_text: Vec<String> = postgres_lines.iter().map(|line| {
+            line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()
+        }).collect();
+
+        assert!(sqlite_text.iter().any(|line| line.contains("REAL")), "SQLite should use REAL for decimals");
+        assert!(postgres_text.iter().any(|line| line.contains("NUMERIC")), "PostgreSQL should use NUMERIC for decimals");
     }
 }

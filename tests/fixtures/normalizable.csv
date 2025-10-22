@@ -1,0 +1,6 @@
+employee_id,name,department,department_head,city,state
+1,Alice,Engineering,John,Seattle,WA
+2,Bob,Engineering,John,Seattle,WA
+3,Charlie,Sales,Jane,Portland,OR
+4,David,Sales,Jane,Portland,OR
+5,Eve,Marketing,Mike,Austin,TX

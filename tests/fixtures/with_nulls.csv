@@ -1,0 +1,5 @@
+id,name,email,phone
+1,Alice,alice@example.com,555-0001
+2,Bob,,555-0002
+3,Charlie,charlie@example.com,
+4,David,,

@@ -336,33 +336,33 @@ fn is_date_column(name: &str, sample_values: &[String]) -> bool {
 
 fn generate_explanation(tables: &[NormalizedTable], relationships: &[TableRelationship]) -> String {
     let mut explanation = String::new();
-    
+
     explanation.push_str(&format!(
         "Recommended normalization into {} tables:\n\n",
         tables.len()
     ));
-    
+
     for table in tables {
         explanation.push_str(&format!(
             "• {} table: {} columns",
             table.name,
             table.columns.len()
         ));
-        
+
         if let Some(pk) = &table.primary_key {
             explanation.push_str(&format!(" (PK: {})", pk));
         }
-        
+
         if !table.foreign_keys.is_empty() {
             explanation.push_str(&format!(
                 " with {} foreign key(s)",
                 table.foreign_keys.len()
             ));
         }
-        
+
         explanation.push('\n');
     }
-    
+
     if !relationships.is_empty() {
         explanation.push_str("\nRelationships:\n");
         for rel in relationships {
@@ -378,6 +378,292 @@ fn generate_explanation(tables: &[NormalizedTable], relationships: &[TableRelati
             ));
         }
     }
-    
+
     explanation
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn create_test_column(name: &str, data_type: &str, null_count: usize, unique_count: usize, sample_values: Vec<String>) -> ColumnProfile {
+        ColumnProfile {
+            name: name.to_string(),
+            data_type: data_type.to_string(),
+            null_count,
+            unique_count,
+            sample_values,
+            stats: String::new(),
+        }
+    }
+
+    #[test]
+    fn test_find_primary_key_explicit_id() {
+        let columns = vec![
+            create_test_column("id", "Numeric", 0, 100, vec!["1".to_string(), "2".to_string()]),
+            create_test_column("name", "Text", 0, 50, vec!["Alice".to_string()]),
+        ];
+
+        let pk = find_primary_key(&columns);
+        assert_eq!(pk, Some("id".to_string()));
+    }
+
+    #[test]
+    fn test_find_primary_key_user_id() {
+        let columns = vec![
+            create_test_column("user_id", "Numeric", 0, 100, vec!["1".to_string()]),
+            create_test_column("name", "Text", 0, 50, vec!["Alice".to_string()]),
+        ];
+
+        let pk = find_primary_key(&columns);
+        assert_eq!(pk, Some("user_id".to_string()));
+    }
+
+    #[test]
+    fn test_find_primary_key_with_nulls_should_fail() {
+        let columns = vec![
+            create_test_column("id", "Numeric", 1, 100, vec!["1".to_string()]), // has nulls
+            create_test_column("name", "Text", 0, 50, vec!["Alice".to_string()]),
+        ];
+
+        let pk = find_primary_key(&columns);
+        assert_eq!(pk, None);
+    }
+
+    #[test]
+    fn test_find_primary_key_non_numeric() {
+        let columns = vec![
+            create_test_column("id", "Text", 0, 100, vec!["A1".to_string()]),
+            create_test_column("name", "Text", 0, 50, vec!["Alice".to_string()]),
+        ];
+
+        let pk = find_primary_key(&columns);
+        assert_eq!(pk, None);
+    }
+
+    #[test]
+    fn test_find_primary_key_low_uniqueness() {
+        let columns = vec![
+            create_test_column("id", "Numeric", 0, 50, vec!["1".to_string()]), // only 50% unique
+            create_test_column("name", "Text", 0, 100, vec!["Alice".to_string()]),
+        ];
+
+        let pk = find_primary_key(&columns);
+        assert_eq!(pk, None);
+    }
+
+    #[test]
+    fn test_detect_entity_type_department() {
+        assert_eq!(detect_entity_type("department", &vec![]), Some("department".to_string()));
+        assert_eq!(detect_entity_type("dept_name", &vec![]), Some("department".to_string()));
+    }
+
+    #[test]
+    fn test_detect_entity_type_location() {
+        assert_eq!(detect_entity_type("city", &vec![]), Some("location".to_string()));
+        assert_eq!(detect_entity_type("state", &vec![]), Some("location".to_string()));
+        assert_eq!(detect_entity_type("country", &vec![]), Some("location".to_string()));
+    }
+
+    #[test]
+    fn test_detect_entity_type_category() {
+        let samples = vec!["A".to_string(), "B".to_string(), "C".to_string()];
+        assert_eq!(detect_entity_type("type", &samples), Some("category".to_string()));
+        assert_eq!(detect_entity_type("category", &samples), Some("category".to_string()));
+    }
+
+    #[test]
+    fn test_detect_entity_type_status() {
+        let samples = vec!["active".to_string(), "inactive".to_string()];
+        assert_eq!(detect_entity_type("status", &samples), Some("status".to_string()));
+    }
+
+    #[test]
+    fn test_detect_entity_type_none() {
+        assert_eq!(detect_entity_type("random_field", &vec![]), None);
+        assert_eq!(detect_entity_type("description", &vec![]), None);
+    }
+
+    #[test]
+    fn test_should_normalize_low_cardinality() {
+        let columns = vec![
+            create_test_column("department", "Text", 0, 5, vec![]), // 5 unique out of 100 = 5%
+        ];
+
+        assert!(should_normalize(&columns, 100));
+    }
+
+    #[test]
+    fn test_should_normalize_high_cardinality() {
+        let columns = vec![
+            create_test_column("email", "Text", 0, 95, vec![]), // 95 unique out of 100 = 95%
+        ];
+
+        assert!(!should_normalize(&columns, 100));
+    }
+
+    #[test]
+    fn test_should_normalize_empty() {
+        assert!(!should_normalize(&vec![], 100));
+    }
+
+    #[test]
+    fn test_is_date_column_by_name() {
+        assert!(is_date_column("created_date", &vec![]));
+        assert!(is_date_column("updated_at", &vec![]));
+        assert!(is_date_column("modified_time", &vec![]));
+        assert!(is_date_column("last_login", &vec![]));
+        assert!(is_date_column("birth_date", &vec![]));
+    }
+
+    #[test]
+    fn test_is_date_column_by_value_iso() {
+        let samples = vec!["2024-01-15".to_string(), "2024-02-20".to_string()];
+        assert!(is_date_column("some_field", &samples));
+    }
+
+    #[test]
+    fn test_is_date_column_by_value_us_format() {
+        let samples = vec!["01/15/2024".to_string(), "02/20/2024".to_string()];
+        assert!(is_date_column("some_field", &samples));
+    }
+
+    #[test]
+    fn test_is_date_column_not_date() {
+        assert!(!is_date_column("name", &vec!["Alice".to_string()]));
+        assert!(!is_date_column("age", &vec!["30".to_string()]));
+    }
+
+    #[test]
+    fn test_identify_entities() {
+        let columns = vec![
+            create_test_column("id", "Numeric", 0, 100, vec![]),
+            create_test_column("department", "Text", 0, 5, vec![]),
+            create_test_column("city", "Text", 0, 10, vec![]),
+            create_test_column("product_name", "Text", 0, 50, vec![]),
+        ];
+
+        let entities = identify_entities(&columns);
+
+        assert!(entities.contains("department"));
+        assert!(entities.contains("location"));
+        assert!(entities.contains("product"));
+    }
+
+    #[test]
+    fn test_foreign_key_equality() {
+        let fk1 = ForeignKey {
+            column: "dept_id".to_string(),
+            references_table: "departments".to_string(),
+            references_column: "dept_id".to_string(),
+        };
+
+        let fk2 = ForeignKey {
+            column: "dept_id".to_string(),
+            references_table: "departments".to_string(),
+            references_column: "dept_id".to_string(),
+        };
+
+        let fk3 = ForeignKey {
+            column: "user_id".to_string(),
+            references_table: "users".to_string(),
+            references_column: "user_id".to_string(),
+        };
+
+        assert_eq!(fk1, fk2);
+        assert_ne!(fk1, fk3);
+    }
+
+    #[test]
+    fn test_generate_explanation_single_table() {
+        let tables = vec![
+            NormalizedTable {
+                name: "users".to_string(),
+                columns: vec![],
+                primary_key: Some("id".to_string()),
+                foreign_keys: vec![],
+            }
+        ];
+
+        let explanation = generate_explanation(&tables, &vec![]);
+
+        assert!(explanation.contains("1 tables"));
+        assert!(explanation.contains("users table"));
+        assert!(explanation.contains("PK: id"));
+    }
+
+    #[test]
+    fn test_generate_explanation_with_foreign_keys() {
+        let tables = vec![
+            NormalizedTable {
+                name: "orders".to_string(),
+                columns: vec![],
+                primary_key: Some("order_id".to_string()),
+                foreign_keys: vec![
+                    ForeignKey {
+                        column: "user_id".to_string(),
+                        references_table: "users".to_string(),
+                        references_column: "id".to_string(),
+                    }
+                ],
+            }
+        ];
+
+        let explanation = generate_explanation(&tables, &vec![]);
+
+        assert!(explanation.contains("orders table"));
+        assert!(explanation.contains("1 foreign key"));
+    }
+
+    #[test]
+    fn test_generate_explanation_with_relationships() {
+        let tables = vec![];
+        let relationships = vec![
+            TableRelationship {
+                from_table: "departments".to_string(),
+                to_table: "employees".to_string(),
+                relationship_type: RelationshipType::OneToMany,
+                via_column: "dept_id".to_string(),
+            }
+        ];
+
+        let explanation = generate_explanation(&tables, &relationships);
+
+        assert!(explanation.contains("Relationships"));
+        assert!(explanation.contains("departments → employees"));
+        assert!(explanation.contains("1:N"));
+    }
+
+    #[test]
+    fn test_analyze_normalization_simple() {
+        let columns = vec![
+            create_test_column("employee_id", "Numeric", 0, 5, vec!["1".to_string(), "2".to_string()]),
+            create_test_column("name", "Text", 0, 5, vec!["Alice".to_string(), "Bob".to_string()]),
+            create_test_column("department", "Text", 0, 2, vec!["Engineering".to_string(), "Sales".to_string()]),
+        ];
+
+        let result = analyze_normalization(&columns, "employees");
+
+        assert!(!result.tables.is_empty(), "Should generate at least one table");
+        assert!(!result.explanation.is_empty(), "Should generate explanation");
+    }
+
+    #[test]
+    fn test_analyze_normalization_with_dates() {
+        let columns = vec![
+            create_test_column("user_id", "Numeric", 0, 10, vec!["1".to_string()]),
+            create_test_column("name", "Text", 0, 10, vec!["Alice".to_string()]),
+            create_test_column("created_date", "Text", 0, 10, vec!["2024-01-01".to_string()]),
+            create_test_column("modified_date", "Text", 0, 10, vec!["2024-01-15".to_string()]),
+        ];
+
+        let result = analyze_normalization(&columns, "users");
+
+        // Should create main table + activity table (2 or more date columns trigger activity table)
+        assert!(result.tables.len() >= 1, "Should generate tables");
+
+        // Check if any table is an activity table
+        let has_activity_table = result.tables.iter().any(|t| t.name.contains("activity"));
+        assert!(has_activity_table, "Should create activity table for multiple date columns");
+    }
 }

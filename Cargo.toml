@@ -3,6 +3,14 @@ name = "csv-profiler"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+name = "csv_profiler"
+path = "src/lib.rs"
+
+[[bin]]
+name = "csv-profiler"
+path = "src/main.rs"
+
 [dependencies]
 ratatui = "0.28"
 crossterm = "0.28"
